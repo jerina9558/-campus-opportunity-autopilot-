@@ -1,0 +1,274 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  STUDENT
+  ADMIN
+}
+
+enum ExtractionMode {
+  AI_LLM
+  DETERMINISTIC_FALLBACK
+}
+
+enum EligibilityStatus {
+  ELIGIBLE
+  NOT_ELIGIBLE
+  NEEDS_REVIEW
+}
+
+enum ApplicationStatus {
+  NEW
+  ELIGIBLE
+  NOT_ELIGIBLE
+  INTERESTED
+  APPLIED
+  ASSESSMENT_SCHEDULED
+  INTERVIEW_SCHEDULED
+  SELECTED
+  REJECTED
+}
+
+enum ExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  PARTIAL
+}
+
+enum ActionStatus {
+  RUNNING
+  SUCCESS
+  FAILED
+  SKIPPED
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(120)
+  email        String   @unique @db.VarChar(180)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         UserRole @default(STUDENT)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  studentProfile     StudentProfile?
+  opportunities      Opportunity[]
+  eligibilityResults EligibilityResult[]
+  applications       Application[]
+  preparationTasks   PreparationTask[]
+  reminders          Reminder[]
+  agentExecutions    AgentExecution[]
+  agentActionLogs    AgentActionLog[]
+
+  @@map("users")
+}
+
+model StudentProfile {
+  id                Int      @id @default(autoincrement())
+  userId            Int      @unique @map("user_id")
+  studentName       String   @map("student_name") @db.VarChar(120)
+  email             String   @db.VarChar(180)
+  degree            String   @db.VarChar(80)
+  department        String   @db.VarChar(120)
+  graduationYear    Int      @map("graduation_year")
+  cgpa              Float?
+  tenthPercentage   Float?   @map("tenth_percentage")
+  twelfthPercentage Float?   @map("twelfth_percentage")
+  activeBacklogs    Int      @default(0) @map("active_backlogs")
+  technicalSkills   Json     @map("technical_skills")
+  preferredJobRoles Json     @map("preferred_job_roles")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("student_profiles")
+}
+
+model Opportunity {
+  id                   Int            @id @default(autoincrement())
+  createdByUserId      Int            @map("created_by_user_id")
+  companyName          String         @map("company_name") @db.VarChar(180)
+  jobTitle             String         @map("job_title") @db.VarChar(180)
+  jobDescription       String         @map("job_description") @db.Text
+  jobLocation          String         @default("Not specified") @map("job_location") @db.VarChar(180)
+  requiredDegree       String         @default("Not specified") @map("required_degree") @db.VarChar(180)
+  eligibleDepartments  Json           @map("eligible_departments")
+  minCgpa              Float?         @map("min_cgpa")
+  minTenthPercentage   Float?         @map("min_tenth_percentage")
+  minTwelfthPercentage Float?         @map("min_twelfth_percentage")
+  backlogRequirement   String         @default("Not specified") @map("backlog_requirement") @db.VarChar(180)
+  maxActiveBacklogs    Int?           @map("max_active_backlogs")
+  requiredSkills       Json           @map("required_skills")
+  salaryOrStipend      String         @default("Not specified") @map("salary_or_stipend") @db.VarChar(180)
+  applicationDeadline  DateTime?      @map("application_deadline")
+  deadlineText         String         @default("Not specified") @map("deadline_text") @db.VarChar(120)
+  assessmentInfo       String         @map("assessment_info") @db.Text
+  otherConditions      String         @map("other_conditions") @db.Text
+  sourceFileName       String?        @map("source_file_name") @db.VarChar(255)
+  sourceFilePath       String?        @map("source_file_path") @db.VarChar(500)
+  extractedRawText     String?        @map("extracted_raw_text") @db.LongText
+  extractionMode       ExtractionMode @default(DETERMINISTIC_FALLBACK) @map("extraction_mode")
+  extractionRawJson    Json?          @map("extraction_raw_json")
+  dedupeKey            String         @map("dedupe_key") @db.VarChar(255)
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
+
+  createdBy          User                @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+  eligibilityResults EligibilityResult[]
+  applications       Application[]
+  preparationTasks   PreparationTask[]
+  reminders          Reminder[]
+  agentExecutions    AgentExecution[]
+  sourceFile         OpportunityFile?
+
+  @@unique([createdByUserId, dedupeKey])
+  @@index([companyName])
+  @@map("opportunities")
+}
+
+model EligibilityResult {
+  id                Int               @id @default(autoincrement())
+  opportunityId     Int               @map("opportunity_id")
+  userId            Int               @map("user_id")
+  status            EligibilityStatus
+  explanation       String            @db.Text
+  criteriaBreakdown Json              @map("criteria_breakdown")
+  evaluationMode    String            @default("DETERMINISTIC_RULES") @map("evaluation_mode") @db.VarChar(60)
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([opportunityId, userId])
+  @@map("eligibility_results")
+}
+
+model Application {
+  id                Int               @id @default(autoincrement())
+  opportunityId     Int               @map("opportunity_id")
+  userId            Int               @map("user_id")
+  eligibilityStatus EligibilityStatus @map("eligibility_status")
+  status            ApplicationStatus @default(NEW)
+  notes             String?           @db.Text
+  appliedAt         DateTime?         @map("applied_at")
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([opportunityId, userId])
+  @@index([userId, status])
+  @@map("applications")
+}
+
+model PreparationTask {
+  id            Int       @id @default(autoincrement())
+  opportunityId Int       @map("opportunity_id")
+  userId        Int       @map("user_id")
+  title         String    @db.VarChar(300)
+  category      String    @default("General") @db.VarChar(80)
+  priority      String    @default("MEDIUM") @db.VarChar(20)
+  isCompleted   Boolean   @default(false) @map("is_completed")
+  completedAt   DateTime? @map("completed_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, opportunityId])
+  @@map("preparation_tasks")
+}
+
+model Reminder {
+  id            Int       @id @default(autoincrement())
+  opportunityId Int       @map("opportunity_id")
+  userId        Int       @map("user_id")
+  title         String    @db.VarChar(255)
+  description   String?   @db.Text
+  dueDate       DateTime  @map("due_date")
+  isCompleted   Boolean   @default(false) @map("is_completed")
+  completedAt   DateTime? @map("completed_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, dueDate])
+  @@map("reminders")
+}
+
+model AgentExecution {
+  id             String          @id @default(uuid()) @db.VarChar(36)
+  userId         Int             @map("user_id")
+  opportunityId  Int?            @map("opportunity_id")
+  triggerType    String          @default("PDF_UPLOAD") @map("trigger_type") @db.VarChar(60)
+  status         ExecutionStatus @default(PENDING)
+  extractionMode ExtractionMode  @default(DETERMINISTIC_FALLBACK) @map("extraction_mode")
+  planJson       Json            @map("plan_json")
+  contextJson    Json?           @map("context_json")
+  currentStep    Int             @default(0) @map("current_step")
+  errorMessage   String?         @map("error_message") @db.Text
+  startedAt      DateTime        @default(now()) @map("started_at")
+  completedAt    DateTime?       @map("completed_at")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  opportunity Opportunity?     @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  actionLogs  AgentActionLog[]
+  sourceFile  OpportunityFile?
+
+  @@index([userId, createdAt])
+  @@map("agent_executions")
+}
+
+model OpportunityFile {
+  id            Int      @id @default(autoincrement())
+  executionId   String?  @unique @map("execution_id") @db.VarChar(36)
+  opportunityId Int?     @unique @map("opportunity_id")
+  fileName      String   @map("file_name") @db.VarChar(255)
+  mimeType      String   @default("application/pdf") @map("mime_type") @db.VarChar(100)
+  fileBytes     Bytes    @map("file_bytes")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  execution   AgentExecution? @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  opportunity Opportunity?    @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  @@map("opportunity_files")
+}
+
+model AgentActionLog {
+  id            Int          @id @default(autoincrement())
+  executionId   String       @map("execution_id") @db.VarChar(36)
+  userId        Int          @map("user_id")
+  stepOrder     Int          @map("step_order")
+  actionName    String       @map("action_name") @db.VarChar(180)
+  toolUsed      String       @map("tool_used") @db.VarChar(120)
+  inputSummary  String       @map("input_summary") @db.Text
+  outputSummary String?      @map("output_summary") @db.Text
+  status        ActionStatus @default(RUNNING)
+  errorDetails  String?      @map("error_details") @db.Text
+  startedAt     DateTime     @default(now()) @map("started_at")
+  completedAt   DateTime?    @map("completed_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  execution AgentExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([executionId, stepOrder])
+  @@index([userId, createdAt])
+  @@map("agent_action_logs")
+}
